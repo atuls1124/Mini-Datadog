@@ -4,6 +4,10 @@ A lightweight, concurrency-safe telemetry ingestion and anomaly detection engine
 
 > **Core Engineering Focus:** Built to demonstrate correctness under failure, low-level TCP stream framing vs. UDP datagrams, explicit backpressure shedding, and batch time-series persistence without relying on external message brokers or monitoring SaaS tools.
 
+## Live Dashboard
+
+![Mini-Datadog Live Dashboard](docs/dashboard.png)
+
 ---
 
 ## Architecture & Hardest Problems Solved
