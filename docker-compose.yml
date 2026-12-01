@@ -1,0 +1,33 @@
+services:
+  engine:
+    build: .
+    ports:
+      - "8000:8000"
+      - "9000:9000"
+      - "9001:9001/udp"
+    environment:
+      - TCP_PORT=9000
+      - UDP_PORT=9001
+      - RING_BUFFER_CAPACITY=10000
+      - BATCH_SIZE=500
+      - SQLITE_DB_PATH=/data/mini_datadog.db
+    volumes:
+      - engine_data:/data
+    depends_on:
+      - postgres
+
+  postgres:
+    image: postgres:16-alpine
+    environment:
+      POSTGRES_USER: datadog
+      POSTGRES_PASSWORD: datadog_secret
+      POSTGRES_DB: telemetry
+    ports:
+      - "5432:5432"
+    volumes:
+      - ./sql/postgres_schema.sql:/docker-entrypoint-initdb.d/01_schema.sql:ro
+      - pg_data:/var/lib/postgresql/data
+
+volumes:
+  engine_data:
+  pg_data:

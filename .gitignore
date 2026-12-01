@@ -1,0 +1,18 @@
+# Python / Virtualenv
+.venv/
+__pycache__/
+*.py[cod]
+*.pyo
+.pytest_cache/
+
+# Local SQLite database & WAL files
+*.db
+*.db-wal
+*.db-shm
+*.sqlite3
+
+# Environment & IDE
+.env
+.vscode/
+.idea/
+*.log

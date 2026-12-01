@@ -1,0 +1,399 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Mini-Datadog | Log & Network Anomaly Engine</title>
+  <script src="https://cdn.jsdelivr.net/npm/chart.js@4.4.4/dist/chart.umd.min.js"></script>
+  <style>
+    :root {
+      --bg: #0b1120;
+      --card: #111827;
+      --border: #1f2937;
+      --text: #e5e7eb;
+      --muted: #9ca3af;
+      --accent: #38bdf8;
+      --ok: #22c55e;
+      --warn: #f59e0b;
+      --bad: #ef4444;
+    }
+    * { box-sizing: border-box; margin: 0; padding: 0; }
+    body {
+      font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+      background: var(--bg);
+      color: var(--text);
+      padding: 20px;
+      line-height: 1.5;
+    }
+    .container { max-width: 1320px; margin: 0 auto; }
+    header {
+      display: flex;
+      flex-wrap: wrap;
+      justify-content: space-between;
+      align-items: center;
+      gap: 12px;
+      margin-bottom: 20px;
+      padding-bottom: 16px;
+      border-bottom: 1px solid var(--border);
+    }
+    h1 { font-size: 1.4rem; font-weight: 700; display: flex; align-items: center; gap: 10px; }
+    .pill {
+      font-size: 0.75rem;
+      padding: 3px 10px;
+      border-radius: 999px;
+      background: rgba(56, 189, 248, 0.14);
+      color: var(--accent);
+      border: 1px solid rgba(56, 189, 248, 0.35);
+    }
+    .controls { display: flex; gap: 10px; flex-wrap: wrap; }
+    button {
+      background: #1e293b;
+      color: var(--text);
+      border: 1px solid #334155;
+      padding: 8px 14px;
+      border-radius: 8px;
+      cursor: pointer;
+      font-size: 0.85rem;
+      font-weight: 600;
+      transition: background 0.15s;
+    }
+    button:hover { background: #334155; }
+    button.danger { background: rgba(239, 68, 68, 0.18); border-color: rgba(239, 68, 68, 0.5); color: #fca5a5; }
+    button.danger:hover { background: rgba(239, 68, 68, 0.3); }
+    button.primary { background: rgba(56, 189, 248, 0.2); border-color: rgba(56, 189, 248, 0.5); color: #bae6fd; }
+    .grid-4 {
+      display: grid;
+      grid-template-columns: repeat(auto-fit, minmax(220px, 1fr));
+      gap: 14px;
+      margin-bottom: 18px;
+    }
+    .grid-2 {
+      display: grid;
+      grid-template-columns: repeat(auto-fit, minmax(460px, 1fr));
+      gap: 16px;
+      margin-bottom: 18px;
+    }
+    .card {
+      background: var(--card);
+      border: 1px solid var(--border);
+      border-radius: 12px;
+      padding: 16px;
+    }
+    .kpi-label { font-size: 0.78rem; color: var(--muted); text-transform: uppercase; letter-spacing: 0.05em; }
+    .kpi-value { font-size: 1.7rem; font-weight: 700; margin-top: 4px; }
+    .kpi-sub { font-size: 0.78rem; color: var(--muted); margin-top: 4px; }
+    .section-title { font-size: 0.95rem; font-weight: 600; margin-bottom: 12px; color: #f3f4f6; }
+    table { width: 100%; border-collapse: collapse; font-size: 0.85rem; }
+    th, td { text-align: left; padding: 9px 8px; border-bottom: 1px solid var(--border); }
+    th { color: var(--muted); font-weight: 600; font-size: 0.75rem; text-transform: uppercase; }
+    .badge {
+      display: inline-block;
+      padding: 2px 8px;
+      border-radius: 999px;
+      font-size: 0.72rem;
+      font-weight: 700;
+    }
+    .badge-ok { background: rgba(34, 197, 94, 0.16); color: #86efac; }
+    .badge-bad { background: rgba(239, 68, 68, 0.2); color: #fca5a5; }
+    .badge-warn { background: rgba(245, 158, 11, 0.2); color: #fcd34d; }
+    .meter-track {
+      width: 100%;
+      height: 8px;
+      background: #1f2937;
+      border-radius: 999px;
+      overflow: hidden;
+      margin-top: 8px;
+    }
+    .meter-fill { height: 100%; background: var(--accent); transition: width 0.2s; }
+    .chart-wrap { position: relative; height: 240px; }
+    .mono { font-family: ui-monospace, SFMono-Regular, Menlo, monospace; }
+  </style>
+</head>
+<body>
+  <div class="container">
+    <header>
+      <div>
+        <h1>Mini-Datadog <span class="pill" id="connStatus">Connecting...</span></h1>
+        <div class="kpi-sub" id="socketInfo">TCP :9000 | UDP :9001 | 60s Sliding Window</div>
+      </div>
+      <div class="controls">
+        <button class="primary" onclick="simulateTraffic('auth-service', 80, 0.0, 45)">Simulate Normal TCP</button>
+        <button class="danger" onclick="simulateTraffic('payment-api', 120, 0.45, 760)">Simulate Error Spike</button>
+        <button id="refreshLogsBtn" onclick="refreshLogs(true)">Refresh Logs</button>
+      </div>
+    </header>
+
+    <div class="grid-4">
+      <div class="card">
+        <div class="kpi-label">Ingested Packets</div>
+        <div class="kpi-value" id="kpiIngested">0</div>
+        <div class="kpi-sub" id="kpiProtoSplit">TCP: 0 | UDP: 0</div>
+      </div>
+      <div class="card">
+        <div class="kpi-label">Ring Buffer Backpressure</div>
+        <div class="kpi-value" id="kpiBufferUtil">0%</div>
+        <div class="meter-track"><div class="meter-fill" id="bufferMeter" style="width: 0%"></div></div>
+        <div class="kpi-sub" id="kpiBufferDrops">Dropped: 0 | High Watermark: 0</div>
+      </div>
+      <div class="card">
+        <div class="kpi-label">Persisted Logs (SQLite WAL)</div>
+        <div class="kpi-value" id="kpiPersisted">0</div>
+        <div class="kpi-sub" id="kpiBatches">Batches flushed: 0</div>
+      </div>
+      <div class="card">
+        <div class="kpi-label">Active Incidents</div>
+        <div class="kpi-value" id="kpiOpenIncidents">0</div>
+        <div class="kpi-sub" id="kpiActiveConns">Active TCP Connections: 0</div>
+      </div>
+    </div>
+
+    <div class="grid-2">
+      <div class="card">
+        <div class="section-title">Rolling Latency (p95 / p99 ms)</div>
+        <div class="chart-wrap"><canvas id="latencyChart"></canvas></div>
+      </div>
+      <div class="card">
+        <div class="section-title">Service Health (60s Sliding Window)</div>
+        <table>
+          <thead>
+            <tr>
+              <th>Service</th>
+              <th>RPS</th>
+              <th>Error %</th>
+              <th>p95 (ms)</th>
+              <th>p99 (ms)</th>
+              <th>State</th>
+            </tr>
+          </thead>
+          <tbody id="servicesBody">
+            <tr><td colspan="6" style="color: var(--muted)">Waiting for telemetry...</td></tr>
+          </tbody>
+        </table>
+      </div>
+    </div>
+
+    <div class="grid-2">
+      <div class="card">
+        <div class="section-title">Incident History (Hysteresis Triggered)</div>
+        <table>
+          <thead>
+            <tr>
+              <th>Service</th>
+              <th>Type</th>
+              <th>Observed</th>
+              <th>Status</th>
+              <th>Summary</th>
+            </tr>
+          </thead>
+          <tbody id="incidentsBody">
+            <tr><td colspan="5" style="color: var(--muted)">No incidents recorded yet.</td></tr>
+          </tbody>
+        </table>
+      </div>
+      <div class="card">
+        <div class="section-title" style="display:flex; justify-content:space-between; align-items:center;">
+          <span>Latest Ingested Logs</span>
+          <span id="logsUpdatedAt" style="font-size:0.75rem; color:var(--muted); font-weight:400;"></span>
+        </div>
+        <table>
+          <thead>
+            <tr>
+              <th>ID</th>
+              <th>Service</th>
+              <th>Proto</th>
+              <th>Level</th>
+              <th>Latency</th>
+              <th>Message</th>
+            </tr>
+          </thead>
+          <tbody id="logsBody">
+            <tr><td colspan="6" style="color: var(--muted)">No logs persisted yet.</td></tr>
+          </tbody>
+        </table>
+      </div>
+    </div>
+  </div>
+
+  <script>
+    const maxPoints = 30;
+    const labels = [];
+    const p95Series = [];
+    const p99Series = [];
+
+    const ctx = document.getElementById("latencyChart").getContext("2d");
+    const latencyChart = new Chart(ctx, {
+      type: "line",
+      data: {
+        labels,
+        datasets: [
+          { label: "Max p95 (ms)", data: p95Series, borderColor: "#38bdf8", tension: 0.25, fill: false },
+          { label: "Max p99 (ms)", data: p99Series, borderColor: "#f59e0b", tension: 0.25, fill: false }
+        ]
+      },
+      options: {
+        responsive: true,
+        maintainAspectRatio: false,
+        animation: false,
+        scales: {
+          x: { ticks: { color: "#9ca3af" }, grid: { color: "#1f2937" } },
+          y: { beginAtZero: true, ticks: { color: "#9ca3af" }, grid: { color: "#1f2937" } }
+        },
+        plugins: { legend: { labels: { color: "#e5e7eb" } } }
+      }
+    });
+
+    function renderSnapshot(data) {
+      const net = data.network;
+      const bp = data.backpressure;
+      const st = data.storage;
+
+      document.getElementById("socketInfo").textContent =
+        `TCP :${net.tcp_port} | UDP :${net.udp_port} | Parse Errors: ${net.parse_errors}`;
+      document.getElementById("kpiIngested").textContent =
+        (net.tcp_received + net.udp_received).toLocaleString();
+      document.getElementById("kpiProtoSplit").textContent =
+        `TCP: ${net.tcp_received.toLocaleString()} | UDP: ${net.udp_received.toLocaleString()}`;
+
+      document.getElementById("kpiBufferUtil").textContent = `${bp.utilization_pct}%`;
+      document.getElementById("bufferMeter").style.width = `${Math.min(100, bp.utilization_pct)}%`;
+      document.getElementById("kpiBufferDrops").textContent =
+        `Dropped: ${bp.total_dropped.toLocaleString()} | High Watermark: ${bp.high_watermark.toLocaleString()}`;
+
+      document.getElementById("kpiPersisted").textContent = st.persisted_logs.toLocaleString();
+      document.getElementById("kpiBatches").textContent = `Batches flushed: ${st.persisted_batches.toLocaleString()}`;
+      document.getElementById("kpiActiveConns").textContent = `Active TCP Connections: ${net.active_tcp_connections}`;
+
+      const openCount = (data.incidents || []).filter(i => i.status === "OPEN").length;
+      document.getElementById("kpiOpenIncidents").textContent = openCount;
+
+      const servicesBody = document.getElementById("servicesBody");
+      if (data.services.length === 0) {
+        servicesBody.innerHTML = '<tr><td colspan="6" style="color: var(--muted)">Waiting for telemetry...</td></tr>';
+      } else {
+        servicesBody.innerHTML = data.services.map(s => `
+          <tr>
+            <td class="mono">${s.service_name}</td>
+            <td>${s.rps.toFixed(1)}</td>
+            <td>${(s.error_rate * 100).toFixed(1)}%</td>
+            <td>${s.p95_ms.toFixed(1)}</td>
+            <td>${s.p99_ms.toFixed(1)}</td>
+            <td><span class="badge ${s.state === 'ALERTING' ? 'badge-bad' : 'badge-ok'}">${s.state}</span></td>
+          </tr>
+        `).join("");
+      }
+
+      const incBody = document.getElementById("incidentsBody");
+      if (!data.incidents || data.incidents.length === 0) {
+        incBody.innerHTML = '<tr><td colspan="5" style="color: var(--muted)">No incidents recorded yet.</td></tr>';
+      } else {
+        incBody.innerHTML = data.incidents.slice(0, 8).map(i => `
+          <tr>
+            <td class="mono">${i.service_name}</td>
+            <td>${i.metric_type}</td>
+            <td>${i.observed_value}</td>
+            <td><span class="badge ${i.status === 'OPEN' ? 'badge-bad' : 'badge-ok'}">${i.status}</span></td>
+            <td>${i.summary}</td>
+          </tr>
+        `).join("");
+      }
+
+      const maxP95 = data.services.reduce((m, s) => Math.max(m, s.p95_ms), 0);
+      const maxP99 = data.services.reduce((m, s) => Math.max(m, s.p99_ms), 0);
+      const nowLabel = new Date(data.timestamp * 1000).toLocaleTimeString();
+      labels.push(nowLabel);
+      p95Series.push(maxP95);
+      p99Series.push(maxP99);
+      if (labels.length > maxPoints) {
+        labels.shift(); p95Series.shift(); p99Series.shift();
+      }
+      latencyChart.update();
+    }
+
+    function escapeHtml(value) {
+      return String(value ?? "")
+        .replaceAll("&", "&amp;")
+        .replaceAll("<", "&lt;")
+        .replaceAll(">", "&gt;")
+        .replaceAll('"', "&quot;");
+    }
+
+    async function refreshLogs(manual = false) {
+      const btn = document.getElementById("refreshLogsBtn");
+      const statusEl = document.getElementById("logsUpdatedAt");
+      if (manual && btn) {
+        btn.disabled = true;
+        btn.textContent = "Refreshing...";
+      }
+      try {
+        const res = await fetch(`/api/logs?limit=8&_t=${Date.now()}`, { cache: "no-store" });
+        if (!res.ok) {
+          throw new Error(`HTTP ${res.status}`);
+        }
+        const data = await res.json();
+        const body = document.getElementById("logsBody");
+        if (!data.logs.length) {
+          body.innerHTML = '<tr><td colspan="6" style="color: var(--muted)">No logs persisted yet.</td></tr>';
+        } else {
+          body.innerHTML = data.logs.map(l => `
+            <tr>
+              <td class="mono" style="color:var(--muted)">#${l.id}</td>
+              <td class="mono">${escapeHtml(l.service_name)}</td>
+              <td>${escapeHtml(l.protocol)}</td>
+              <td><span class="badge ${l.level === 'ERROR' || l.level === 'CRITICAL' ? 'badge-bad' : 'badge-ok'}">${escapeHtml(l.level)}</span></td>
+              <td>${Number(l.latency_ms).toFixed(1)}ms</td>
+              <td class="mono">${escapeHtml(l.message)}</td>
+            </tr>
+          `).join("");
+        }
+        if (statusEl) {
+          statusEl.textContent = `Updated ${new Date().toLocaleTimeString()}`;
+        }
+      } catch (err) {
+        if (statusEl) {
+          statusEl.textContent = `Refresh failed (${err.message})`;
+        }
+      } finally {
+        if (manual && btn) {
+          btn.disabled = false;
+          btn.textContent = "Refresh Logs";
+        }
+      }
+    }
+
+    async function simulateTraffic(service, count, errorRatio, highLatency) {
+      await fetch("/api/simulate/traffic", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          service_name: service,
+          count,
+          error_ratio: errorRatio,
+          high_latency_ms: highLatency
+        })
+      });
+      setTimeout(() => refreshLogs(false), 750);
+    }
+
+    function connectWS() {
+      const proto = location.protocol === "https:" ? "wss" : "ws";
+      const ws = new WebSocket(`${proto}://${location.host}/ws/live`);
+      const pill = document.getElementById("connStatus");
+
+      ws.onopen = () => {
+        pill.textContent = "LIVE";
+        refreshLogs();
+      };
+      ws.onmessage = (evt) => {
+        renderSnapshot(JSON.parse(evt.data));
+      };
+      ws.onclose = () => {
+        pill.textContent = "Reconnecting...";
+        setTimeout(connectWS, 1500);
+      };
+    }
+
+    connectWS();
+    setInterval(refreshLogs, 4000);
+  </script>
+</body>
+</html>
